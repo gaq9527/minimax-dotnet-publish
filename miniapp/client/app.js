@@ -18,7 +18,7 @@
     run: { runId: null, running: false, starting: false, timer: null, cancelTimer: null, pollFailures: 0, cancelRequested: false, logText: "", startedAt: 0, projectName: "", lastStatus: null, authPausedRunId: null },
     logFilter: "all", history: [],
     themeMode: "system", hostTheme: null, windowMode: "inline", authExpired: false,
-    restoringDraft: null, modalOnClose: null, lastFocused: null
+    restoringDraft: null, modalOnClose: null, lastFocused: null, profileSeq: 0, modalSeq: 0, pollSeq: 0
   };
 
   function escapeHtml(s) {
@@ -119,9 +119,15 @@
   function focusableIn(root) {
     return Array.prototype.slice.call(root.querySelectorAll("button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex=\"-1\"])")).filter(function (el) { return el.offsetParent !== null; });
   }
+  function setBackgroundInert(on) {
+    var shell = document.querySelector(".app-shell");
+    if (shell) { try { shell.inert = !!on; } catch (e) {} }
+  }
   function openModal(opts) {
     var backdrop = $("modal-backdrop");
     var alreadyOpen = !backdrop.hidden;
+    // 每次 openModal 都是新实例：递增代次使旧实例未完成的 async onClick 回调失效，避免误关新弹窗
+    var myModalSeq = ++state.modalSeq;
     if (!alreadyOpen) state.lastFocused = document.activeElement;
     $("modal-title").textContent = opts.title || "详情";
     $("modal-body").innerHTML = opts.html || "";
@@ -139,9 +145,10 @@
         btn.disabled = true;
         try {
           var r = await b.onClick(btn);
+          if (myModalSeq !== state.modalSeq || backdrop.hidden) return;
           if (r !== false) closeModal(); else btn.disabled = false;
         } catch (err) {
-          btn.disabled = false;
+          if (myModalSeq === state.modalSeq && !backdrop.hidden) btn.disabled = false;
           showToast(err && err.message ? err.message : String(err), "error");
         }
       });
@@ -150,15 +157,18 @@
     state.modalOnClose = typeof opts.onClose === "function" ? opts.onClose : null;
     backdrop.hidden = false;
     document.body.style.overflow = "hidden";
+    setBackgroundInert(true);
     var focusTarget = opts.initialFocus ? document.querySelector(opts.initialFocus) : null;
     if (!focusTarget) focusTarget = focusableIn($("modal-dialog"))[0] || $("modal-close");
-    setTimeout(function () { try { focusTarget.focus(); } catch (e) {} }, 20);
+    setTimeout(function () { if (myModalSeq === state.modalSeq) { try { focusTarget.focus(); } catch (e) {} } }, 20);
   }
   function closeModal() {
     var backdrop = $("modal-backdrop");
     if (backdrop.hidden) return;
+    state.modalSeq++;
     backdrop.hidden = true;
     document.body.style.overflow = "";
+    setBackgroundInert(false);
     $("modal-body").innerHTML = "";
     $("modal-footer").innerHTML = "";
     var cb = state.modalOnClose; state.modalOnClose = null;
@@ -168,7 +178,12 @@
     }
   }
   $("modal-close").addEventListener("click", closeModal);
-  $("modal-backdrop").addEventListener("mousedown", function (e) { if (e.target === $("modal-backdrop")) closeModal(); });
+  var modalDownOnBackdrop = false;
+  $("modal-backdrop").addEventListener("mousedown", function (e) { modalDownOnBackdrop = (e.target === $("modal-backdrop")); });
+  $("modal-backdrop").addEventListener("click", function (e) {
+    if (e.target === $("modal-backdrop") && modalDownOnBackdrop) closeModal();
+    modalDownOnBackdrop = false;
+  });
   document.addEventListener("keydown", function (e) {
     var backdrop = $("modal-backdrop");
     if (backdrop.hidden) return;
@@ -177,8 +192,11 @@
       var list = focusableIn($("modal-dialog"));
       if (!list.length) { e.preventDefault(); return; }
       var first = list[0], last = list[list.length - 1];
-      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
-      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+      var active = document.activeElement;
+      // 点击弹窗非交互区后焦点落到 body 时，强制拉回弹窗内，防止焦点逃逸到背景按钮
+      if (!backdrop.contains(active)) { e.preventDefault(); (e.shiftKey ? last : first).focus(); return; }
+      if (e.shiftKey && active === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && active === last) { e.preventDefault(); first.focus(); }
     }
   });
 
@@ -400,7 +418,7 @@
       var tfmText = (p.tfms && p.tfms.length) ? p.tfms.join(", ") : (p.kind === "classic" ? "net4x" : "待探测");
       var isFw = p.kind === "classic" || (p.tfms || []).some(function (t) { return /^net4/i.test(t); });
       var feats = [p.useWPF ? "WPF" : "", p.useWinForms ? "WinForms" : "", p.isWeb ? "Web" : "", p.profiles && p.profiles.length ? p.profiles.length + " 配置" : ""].filter(Boolean).join(" · ");
-      btn.innerHTML = '<div class="pi-name"><span>' + escapeHtml(p.name) + '</span><span class="pi-tfm ' + (isFw ? "fw" : "") + '">' + escapeHtml(tfmText) + '</span></div><div class="pi-sub" title="' + escapeHtml(p.relPath || p.path) + '">' + escapeHtml(feats || (p.kind === "classic" ? "经典 .NET Framework" : "SDK 项目")) + "</div>";
+      btn.innerHTML = '<div class="pi-name"><span class="pi-title" title="' + escapeHtml(p.name) + '">' + escapeHtml(p.name) + '</span><span class="pi-tfm ' + (isFw ? "fw" : "") + '" title="' + escapeHtml(tfmText) + '">' + escapeHtml(tfmText) + '</span></div><div class="pi-sub" title="' + escapeHtml(p.relPath || p.path) + '">' + escapeHtml(feats || (p.kind === "classic" ? "经典 .NET Framework" : "SDK 项目")) + "</div>";
       btn.addEventListener("click", function () { selectProject(p); });
       li.appendChild(btn);
       ul.appendChild(li);
@@ -533,6 +551,7 @@
     $("f-deploy").value = p.deploymentMode;
     $("f-single").checked = p.singleFile;
     $("f-aot").checked = p.aot;
+    syncSelectNow($("f-deploy"));
   }
   function syncPresetFromSwitches() {
     var dm = $("f-deploy").value, sf = $("f-single").checked, aot = $("f-aot").checked;
@@ -648,9 +667,11 @@
     var popOpen = !$("rid-popup").hidden;
     if (e.key === "ArrowDown") { e.preventDefault(); if (!popOpen) renderRidPopup(); else moveRidActive(1); }
     else if (e.key === "ArrowUp") { e.preventDefault(); if (popOpen) moveRidActive(-1); }
-    else if (e.key === "Enter" && popOpen && ridActiveIndex >= 0) {
-      var it = ridFiltered()[ridActiveIndex];
-      if (it) { e.preventDefault(); chooseRid(it.value); }
+    else if (e.key === "Enter" && popOpen) {
+      e.preventDefault();
+      var list = ridFiltered();
+      var pick = ridActiveIndex >= 0 ? list[ridActiveIndex] : (list.length === 1 ? list[0] : null);
+      if (pick) chooseRid(pick.value); else closeRidPopup();
     } else if (e.key === "Escape" && popOpen) {
       e.preventDefault(); e.stopPropagation(); closeRidPopup();
     }
@@ -725,10 +746,19 @@
   }
 
   async function loadProfiles(projectPath) {
+    var seq = ++state.profileSeq;
+    var nextProfiles = [];
     try {
       var res = await apiPost("/api/profiles", { projectPath: projectPath });
-      state.profiles = (res && res.profiles) || [];
-    } catch (err) { state.profiles = []; showToast("读取 .pubxml 失败：" + err.message, "error"); }
+      nextProfiles = (res && res.profiles) || [];
+    } catch (err) {
+      // 已切换项目的过期请求既不写界面也不弹过时错误提示
+      if (seq !== state.profileSeq || !state.selected || state.selected.path !== projectPath) return false;
+      nextProfiles = []; showToast("读取 .pubxml 失败：" + err.message, "error");
+    }
+    // 迟到响应保护：仅当仍是最新请求且当前选中项目未变时才写状态与 DOM
+    if (seq !== state.profileSeq || !state.selected || state.selected.path !== projectPath) return false;
+    state.profiles = nextProfiles;
     var sel = $("f-profile");
     sel.innerHTML = "";
     var coSel = $("f-clickonce"); coSel.innerHTML = "";
@@ -746,6 +776,9 @@
     $("clickonce-row").hidden = coCount === 0;
     if (coCount === 0) $("f-clickonce-enable").checked = false;
     syncProfileButtons();
+    syncSelectNow(sel);
+    syncSelectNow(coSel);
+    return true;
   }
   function syncProfileButtons() {
     var has = !!$("f-profile").value && !state.selected ? false : (!!$("f-profile").value && state.profiles.length > 0);
@@ -773,6 +806,7 @@
     tfmSel.disabled = false; tfmSel.innerHTML = "";
     var tfms = (p.tfms && p.tfms.length) ? p.tfms.slice() : [""];
     tfms.forEach(function (t) { var o = document.createElement("option"); o.value = t; o.textContent = t || "由 MSBuild 探测"; tfmSel.appendChild(o); });
+    syncSelectNow(tfmSel);
 
     // 切换项目时重置不兼容开关，避免 net462 阻断
     $("f-clickonce-enable").checked = false;
@@ -785,7 +819,8 @@
     updateFrameworkVisibility();
     updateSubOptions();
     if (updateLibraryConstraints(true)) showToast("这是类库项目（产出 dll），不支持单文件 / AOT，已自动切回「目录 · 框架依赖」");
-    await loadProfiles(p.path);
+    var profilesOk = await loadProfiles(p.path);
+    if (!profilesOk || state.selected !== p) return;
     $("btn-save-profile").disabled = false;
     saveViewState(false);
     refreshPlan();
@@ -858,6 +893,7 @@
           tfms.forEach(function (t) { var o = document.createElement("option"); o.value = t; o.textContent = t; tfmSel.appendChild(o); });
           if (tfms.indexOf(curVal) >= 0) $("f-tfm").value = curVal;
           else if (curVal === "" && tfms.length) $("f-tfm").value = tfms[0];
+          syncSelectNow(tfmSel);
         }
       }
       updateFrameworkVisibility();
@@ -1101,27 +1137,50 @@
     });
   });
 
-  // 异常无法恢复时的统一收尾：停止轮询、解除锁定、恢复开始按钮
+  // 后台运行记录确认不存在时收尾：解除本地监控与锁定，绝不向后台发取消（不替用户杀进程）
   function abortRunMonitor(reason) {
-    var runId = state.run.runId;
     stopRunPolling();
     $("run-progress").hidden = true;
     $("btn-cancel").hidden = true;
     var pill = $("run-status-pill");
-    pill.textContent = "已中止监控"; pill.className = "pill danger";
+    pill.textContent = "已结束"; pill.className = "pill warn";
     $("run-error-box").hidden = false;
-    $("run-error-box").textContent = reason + "。已解除发布锁定，可重新点击「开始发布」。";
+    $("run-error-box").textContent = reason + "。已解除本地发布锁定。";
     updatePublishButton();
     loadHistory();
-    if (runId) { apiPost("/api/publish/cancel", { runId: runId }).catch(function () {}); }
+  }
+  // 连续状态查询失败（网络/服务短暂异常）：暂停自动轮询但保留运行锁防重复并发编译，绝不自动 cancel 后台任务，提供手动恢复监控
+  function pauseRunMonitorForErrors(msg) {
+    clearTimeout(state.run.timer); state.run.timer = null;
+    state.pollSeq++;
+    $("run-status-pill").textContent = "状态连接中断"; $("run-status-pill").className = "pill warn";
+    $("run-error-box").hidden = false;
+    $("run-error-box").textContent = "连续查询状态失败（后台编译未被取消，可能仍在运行）：" + msg + "。";
+    var btn = document.createElement("button");
+    btn.type = "button"; btn.className = "btn small secondary"; btn.style.marginLeft = "10px"; btn.id = "btn-resume-monitor";
+    btn.textContent = "恢复状态监控";
+    btn.addEventListener("click", function () {
+      if (!state.run.runId) return;
+      state.pollSeq++; state.run.pollFailures = 0; state.run.running = true;
+      $("run-error-box").hidden = true; $("run-status-pill").textContent = "发布中"; $("run-status-pill").className = "pill running";
+      updatePublishButton();
+      pollRun();
+    });
+    $("run-error-box").appendChild(btn);
   }
 
+  function scheduleNextPoll(delayMs) {
+    clearTimeout(state.run.timer);
+    if (state.run.running) state.run.timer = setTimeout(pollRun, delayMs);
+  }
   async function pollRun() {
     var runId = state.run.runId;
+    var seq = state.pollSeq;
     if (!runId || !state.run.running) return;
     try {
       var st = await apiGet("/api/publish/status?runId=" + encodeURIComponent(runId));
-      if (runId !== state.run.runId) return;
+      // 代次/任务不匹配（已停止、已完成或已手动恢复产生新代次）时丢弃迟到旧响应，防把终态改回发布中
+      if (seq !== state.pollSeq || runId !== state.run.runId || !state.run.running) return;
       state.run.pollFailures = 0;
       if (st && st.error && !st.status) { abortRunMonitor(st.error); return; }
       if (st.projectName) state.run.projectName = st.projectName;
@@ -1135,22 +1194,30 @@
         if (st.status === "success") showToast("发布成功：" + (st.outputDir || ""), "success");
         else if (st.status === "canceled") showToast("发布已取消");
         else showToast("发布未成功：" + sInfoText(st.status), "error");
+      } else {
+        scheduleNextPoll(900);
       }
     } catch (err) {
-      if (runId !== state.run.runId || !state.run.running) return;
+      if (seq !== state.pollSeq || runId !== state.run.runId || !state.run.running) return;
       if (err && err.authExpired) { stopRunPolling(); return; }
       state.run.pollFailures = (state.run.pollFailures || 0) + 1;
       var msg = err && err.message ? err.message : String(err);
       $("run-elapsed").textContent = "状态查询异常（" + state.run.pollFailures + "）：" + msg;
-      if (msg.indexOf("未找到运行记录") >= 0 || state.run.pollFailures >= 8) {
-        abortRunMonitor(msg.indexOf("未找到运行记录") >= 0 ? "后台运行记录已不存在（任务已终止或服务重启）" : ("连续查询状态失败：" + msg));
+      if (msg.indexOf("未找到运行记录") >= 0) {
+        abortRunMonitor("后台运行记录已不存在（任务已终止或服务重启）");
+      } else if (state.run.pollFailures >= 5) {
+        pauseRunMonitorForErrors(msg);
+      } else {
+        // 线性退避重试（1s / 2s / 3s / 4s 递进），避免故障期 900ms 连击且约 10 秒内可自愈
+        scheduleNextPoll(Math.min(4000, state.run.pollFailures * 1000));
       }
     }
   }
   function sInfoText(s) { return ({ failed: "构建或发布失败，请查看日志错误详情", canceled: "已取消", timeout: "发布超时已终止" })[s] || s; }
   function stopRunPolling() {
     state.run.running = false;
-    if (state.run.timer) { clearInterval(state.run.timer); state.run.timer = null; }
+    state.pollSeq++;
+    if (state.run.timer) { clearTimeout(state.run.timer); state.run.timer = null; }
     if (state.run.cancelTimer) { clearTimeout(state.run.cancelTimer); state.run.cancelTimer = null; }
     $("btn-cancel").disabled = false; $("btn-cancel").textContent = "取消发布";
   }
@@ -1167,8 +1234,7 @@
     $("run-status-pill").textContent = "发布中"; $("run-status-pill").className = "pill running";
     updatePublishButton();
     pollRun();
-    state.run.timer = setInterval(pollRun, 900);
-    // 独立计时文本（只更新文本节点，与轮询解耦）
+    // 轮询改由 pollRun 内部按结果串行 scheduleNextPoll 调度，避免请求未返回就叠加并发查询
   }
   setInterval(function () {
     if (state.run.running && state.run.startedAt) $("run-elapsed").textContent = "已运行：" + fmtDuration(Date.now() - state.run.startedAt);
@@ -1715,6 +1781,12 @@
     inst.activeIdx = -1;
     if (openUcInstance === inst) openUcInstance = null;
   }
+  function syncSelectNow(sel) {
+    if (!sel || typeof ucInstances === "undefined") return;
+    for (var i = 0; i < ucInstances.length; i++) {
+      if (ucInstances[i].select === sel) syncUcInstance(ucInstances[i]);
+    }
+  }
 
   function getUcSelectableItems(inst) {
     return Array.prototype.slice.call(inst.popup.querySelectorAll(".uc-item:not(.disabled)"));
@@ -1858,6 +1930,9 @@
         e.preventDefault();
         var items = getUcSelectableItems(inst);
         if (inst.activeIdx >= 0 && items[inst.activeIdx]) items[inst.activeIdx].click();
+      } else if (e.key === "Tab") {
+        // Tab 正常切走焦点并关闭弹层，避免弹层悬空留在屏幕上
+        if (isOpen) closeUcPopup(inst);
       }
     });
     sel.addEventListener("change", function () { syncUcInstance(inst); });
@@ -1907,8 +1982,11 @@
       if (e.key === "Escape" && openUcInstance) {
         e.preventDefault(); e.stopPropagation();
         var last = openUcInstance;
+        var activeEl = document.activeElement;
+        var shouldReturnFocus = (activeEl === last.btn || last.popup.contains(activeEl));
         closeUcPopup(last);
-        last.btn.focus();
+        // 焦点已切到别处时只关闭弹层，不强拽焦点回旧下拉按钮
+        if (shouldReturnFocus) last.btn.focus();
       }
     }, true);
     window.addEventListener("resize", function () { if (openUcInstance) closeUcPopup(openUcInstance); });
