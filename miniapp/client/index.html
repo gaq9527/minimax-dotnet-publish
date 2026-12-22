@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>.NET 发布工具</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+<div class="app-shell">
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg></span>
+      <div>
+        <h1>.NET 发布工作台</h1>
+        <p class="subtitle">免启动 Visual Studio · 覆盖 .NET Framework 与现代 .NET</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <button id="btn-publish-top" type="button" class="btn primary narrow-only-btn" disabled>开始发布</button>
+      <button id="btn-env" type="button" class="env-pill is-loading" aria-label="查看 .NET 与 MSBuild 环境详情">
+        <span class="dot" aria-hidden="true"></span><span id="env-label">正在检测环境…</span>
+      </button>
+      <button id="btn-theme" type="button" class="btn ghost" aria-label="切换明暗主题">主题：跟随系统</button>
+      <button id="btn-popout" type="button" class="btn secondary" hidden>弹出独立窗口</button>
+      <button id="btn-pin" type="button" class="btn secondary" hidden>窗口置顶</button>
+      <button id="btn-guide" type="button" class="btn ghost">使用指南</button>
+    </div>
+  </header>
+
+  <div id="auth-expired-banner" class="auth-banner" role="alert" hidden>
+    <div class="auth-banner-text">
+      <strong>后端服务已重启，当前页面的连接凭证已失效</strong>
+      <span>Mini App 安全机制在后台重启（或闲置重新拉起）后会更换凭证。你的参数草稿已自动保留，<b>请点击本标签页标题栏上的「刷新」（⟳）按钮，或在标签页上右键选择刷新 / 关闭后重新打开</b>即可恢复（请勿直接刷新浏览器内部页面，以免显示空白）。</span>
+    </div>
+    <div class="auth-banner-actions">
+      <button id="btn-auth-retry" type="button" class="btn secondary">重试检测连接</button>
+    </div>
+  </div>
+
+  <div class="workspace">
+    <aside class="sidebar" aria-label="项目扫描与列表">
+      <section class="card compact">
+        <h2>项目扫描</h2>
+        <div class="field">
+          <div class="workspace-label-row">
+            <label for="workspace-select">项目空间快捷切换</label>
+            <label class="check-line auto-follow-check" title="打开工具时自动定位当前 AI 会话所在的项目目录"><input id="chk-auto-follow" type="checkbox" checked /> <span>自动跟随</span></label>
+          </div>
+          <select id="workspace-select" title="选择最近项目空间或历史目录快速切换扫描根目录"><option value="">读取项目空间列表…</option></select>
+          <p id="workspace-hint" class="meta workspace-hint" hidden></p>
+        </div>
+        <div class="field" style="margin-top:10px">
+          <div class="scan-root-head">
+            <label for="scan-root">根目录</label>
+            <div class="depth-inline">
+              <label for="scan-depth" class="sr-only">最大扫描深度</label>
+              <select id="scan-depth" title="最大扫描深度（层）">
+                <option value="1">1 层</option><option value="2">2 层</option>
+                <option value="3" selected>3 层</option><option value="4">4 层</option><option value="5">5 层</option>
+              </select>
+            </div>
+          </div>
+          <div class="root-input-row">
+            <input id="scan-root" type="text" value="D:\DeepSeek" placeholder="输入要扫描的目录绝对路径" spellcheck="false" />
+            <button id="btn-scan" type="button" class="btn primary">扫描</button>
+          </div>
+        </div>
+        <div class="field" id="sln-field" hidden style="margin-top:10px">
+          <label for="sln-select">解决方案（.sln / .slnx · 先选解决方案再选项目）</label>
+          <select id="sln-select"></select>
+        </div>
+        <div class="field narrow-only" id="narrow-project-field" style="margin-top:10px">
+          <label for="narrow-project-select">选择项目</label>
+          <select id="narrow-project-select"><option value="">请先点击「扫描」加载项目</option></select>
+        </div>
+        <p id="scan-status" class="meta" role="status">准备就绪</p>
+        <div class="field">
+          <label for="project-filter" class="sr-only">筛选项目</label>
+          <input id="project-filter" type="search" placeholder="筛选名称、TFM 或路径…" />
+        </div>
+      </section>
+      <section class="card compact list-card" id="project-list-card" aria-label="项目列表">
+        <div class="list-head"><span id="project-count" class="meta">共 0 个项目</span></div>
+        <ul id="project-list" class="project-list" role="listbox" aria-label="可发布的 .NET 项目"></ul>
+        <div id="project-empty" class="empty-state">尚未扫描到项目。点击「扫描」查找 .csproj 等工程文件。</div>
+      </section>
+    </aside>
+
+    <main class="main-area">
+      <div id="no-project-banner" class="notice info">从左侧列表选择一个项目开始配置发布。支持 SDK 风格与现代 .NET、经典 .NET Framework 及 ClickOnce。</div>
+
+      <section class="card" aria-labelledby="sec-project">
+        <div class="card-head"><h2 id="sec-project">1. 项目与发布配置</h2><span id="proj-kind-pill" class="pill neutral">未选择项目</span></div>
+        <div id="selected-project-box" class="selected-project" hidden>
+          <div class="proj-title-row">
+            <strong id="sel-proj-name" class="proj-name"></strong>
+            <span id="sel-proj-tags" class="tag-row"></span>
+          </div>
+          <div class="path-row"><code id="sel-proj-path"></code><button id="btn-open-proj-dir" type="button" class="btn small ghost">打开目录</button></div>
+        </div>
+        <div class="form-grid two">
+          <div class="field">
+            <label for="f-tfm">目标框架（TFM）</label>
+            <select id="f-tfm" disabled><option value="">请先选择项目</option></select>
+          </div>
+          <div class="field">
+            <label for="f-profile">已有发布配置（.pubxml）</label>
+            <div class="input-with-actions">
+              <select id="f-profile" disabled><option value="">无配置文件</option></select>
+              <button id="btn-apply-profile" type="button" class="btn secondary" disabled>载入</button>
+              <button id="btn-delete-profile" type="button" class="btn ghost danger-text" disabled aria-label="删除选中的发布配置">删除</button>
+            </div>
+          </div>
+        </div>
+        <div id="clickonce-row" class="notice warn-soft" hidden>
+          <label class="check-line"><input id="f-clickonce-enable" type="checkbox" /> <span>使用 ClickOnce 配置发布（MSBuild <code>/t:Publish</code>）</span></label>
+          <div class="field mt-2">
+            <label for="f-clickonce">ClickOnce 配置文件</label>
+            <select id="f-clickonce"></select>
+          </div>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="sec-options">
+        <div class="card-head"><h2 id="sec-options">2. 发布参数</h2><span id="param-mode-hint" class="meta">与 Visual Studio 发布参数对齐</span></div>
+        <fieldset id="preset-fieldset" class="preset-group">
+          <legend class="sr-only">发布方式预设</legend>
+          <label class="preset-card"><input type="radio" name="preset" value="framework-dependent" checked /><span class="preset-title">目录 · 框架依赖</span><span class="preset-desc">体积最小，需目标机装运行时</span></label>
+          <label class="preset-card modern-only"><input type="radio" name="preset" value="self-contained" /><span class="preset-title">目录 · 自包含</span><span class="preset-desc">自带运行时，目录分发</span></label>
+          <label class="preset-card modern-only"><input type="radio" name="preset" value="single-file" /><span class="preset-title">单文件 · 框架依赖</span><span class="preset-desc">单个 exe，依赖目标机运行时</span></label>
+          <label class="preset-card modern-only"><input type="radio" name="preset" value="single-file-sc" /><span class="preset-title">单文件 · 自包含</span><span class="preset-desc">单文件且免装运行时</span></label>
+          <label class="preset-card modern-only"><input type="radio" name="preset" value="aot"><span class="preset-title">Native AOT</span><span class="preset-desc">原生编译，启动快（限控制台/Web）</span></label>
+        </fieldset>
+        <div id="framework-note" class="notice info mt-3" hidden>.NET Framework 项目支持目录发布或已有 ClickOnce 配置；单文件、自包含、RID 与 Native AOT 等 .NET 5+ 专属参数已自动收起，避免产生无效阻断。</div>
+
+        <div class="form-grid three mt-4">
+          <div class="field">
+            <label for="f-config">构建配置</label>
+            <select id="f-config"><option value="Release" selected>Release</option><option value="Debug">Debug</option></select>
+          </div>
+          <div class="field" id="row-platform">
+            <label for="f-platform">平台（Platform）</label>
+            <select id="f-platform"><option value="AnyCPU" selected>AnyCPU</option><option value="x64">x64</option><option value="x86">x86</option></select>
+          </div>
+          <div class="field modern-only">
+            <label for="f-deploy">部署模式</label>
+            <select id="f-deploy"><option value="framework-dependent" selected>框架依赖 (framework-dependent)</option><option value="self-contained">自包含 (self-contained)</option></select>
+          </div>
+          <div class="field modern-only" id="row-rid">
+            <label for="f-rid">目标运行时（RID）</label>
+            <div class="combo-wrap">
+              <input id="f-rid" type="text" autocomplete="off" placeholder="如 win-x64；留空由工具默认推导" spellcheck="false" aria-autocomplete="list" aria-expanded="false" aria-controls="rid-popup" />
+              <div id="rid-popup" class="combo-popup" role="listbox" aria-label="常用目标运行时" hidden></div>
+            </div>
+          </div>
+        </div>
+
+        <div id="modern-switches" class="switch-panel">
+          <div class="switch-grid">
+            <label class="check-card"><input id="f-single" type="checkbox" /><span><strong>生成单个文件</strong><small>PublishSingleFile，合并为单个可执行文件</small></span></label>
+            <label class="check-card"><input id="f-r2r" type="checkbox" /><span><strong>ReadyToRun</strong><small>预编译本机代码，加快启动（需指定 RID）</small></span></label>
+            <label class="check-card"><input id="f-trim" type="checkbox" /><span><strong>裁剪未使用代码</strong><small>PublishTrimmed（WPF/WinForms 不支持）</small></span></label>
+            <label class="check-card"><input id="f-aot" type="checkbox" /><span><strong>Native AOT</strong><small>PublishAot，直接编译为本机机器码</small></span></label>
+          </div>
+          <div id="single-sub" class="sub-options" hidden>
+            <label class="check-line"><input id="f-nativelibs" type="checkbox" checked /> <span>包含本机库以便自解压（IncludeNativeLibrariesForSelfExtract）</span></label>
+            <label class="check-line"><input id="f-compress" type="checkbox" /> <span>单文件内启用压缩（EnableCompressionInSingleFile）</span></label>
+          </div>
+          <div id="trim-sub" class="sub-options" hidden>
+            <div class="field slim"><label for="f-trimmode">裁剪模式（TrimMode）</label><select id="f-trimmode"><option value="partial" selected>partial（仅裁剪显式标记的程序集）</option><option value="full">full（完整裁剪）</option></select></div>
+          </div>
+          <div class="form-grid two mt-3">
+            <div class="field">
+              <label for="f-debugtype">调试符号（DebugType）</label>
+              <select id="f-debugtype"><option value="" selected>默认（不传参）</option><option value="portable">portable（.pdb 文件）</option><option value="embedded">embedded（嵌入程序集）</option><option value="none">none（不生成）</option></select>
+            </div>
+          </div>
+        </div>
+
+        <div class="form-grid two mt-3">
+          <div class="field">
+            <label for="f-outdir">输出目录（留空则自动推导）</label>
+            <input id="f-outdir" type="text" placeholder="项目目录\publish\<框架-运行时-模式>" spellcheck="false" />
+          </div>
+          <div class="field">
+            <label for="f-extra">额外参数（追加到命令末尾）</label>
+            <input id="f-extra" type="text" placeholder="可选，如 /p:Version=1.0.1" spellcheck="false" />
+          </div>
+        </div>
+        <div class="form-grid two mt-3">
+          <div class="field">
+            <label for="f-timeout">发布超时时间（秒，所有项目通用）</label>
+            <input id="f-timeout" type="number" min="10" max="3600" value="600" />
+          </div>
+          <div class="field">
+            <label for="f-nuget-source">NuGet 还原源（仅 dotnet publish 还原时使用）</label>
+            <select id="f-nuget-source">
+              <option value="" selected>默认源（系统 NuGet.Config · 通常为 nuget.org）</option>
+              <option value="https://repo.huaweicloud.com/repository/nuget/v3/index.json">华为云国内镜像（拉包快，避免海外源断流长时间无输出）</option>
+              <option value="custom">自定义包源地址（如内网 NuGet 私服）…</option>
+            </select>
+          </div>
+          <div class="field" id="nuget-source-custom-field" hidden>
+            <label for="f-nuget-source-custom">自定义 NuGet v3 源 URL</label>
+            <input id="f-nuget-source-custom" type="text" placeholder="http(s)://.../v3/index.json" spellcheck="false" />
+          </div>
+        </div>
+        <div class="check-row mt-3">
+          <label class="check-line"><input id="f-norestore" type="checkbox" /> <span>跳过 NuGet 还原（--no-restore）</span></label>
+          <label class="check-line danger-check"><input id="f-delete" type="checkbox" /> <span>发布前清空输出目录（会删除目录内已有文件）</span></label>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="sec-plan">
+        <div class="card-head">
+          <h2 id="sec-plan">3. 发布计划与命令预览</h2>
+          <div class="head-right"><span id="plan-backend" class="pill info">未计算</span><button id="btn-refresh-plan" type="button" class="btn small secondary">重新计算</button></div>
+        </div>
+        <div id="plan-blockers" class="notice danger" role="alert" hidden></div>
+        <div id="plan-warnings" class="notice warn-soft" hidden></div>
+        <div class="cmd-toolbar"><span class="meta" id="plan-summary">选择项目后自动计算发布命令</span><button id="btn-copy-cmd" type="button" class="btn small ghost" disabled>复制命令</button></div>
+        <pre id="plan-command" class="command-box" tabindex="0">尚未生成发布命令</pre>
+        <div class="outdir-line">
+          <span class="meta">输出目录：</span><code id="plan-outdir">—</code>
+          <button id="btn-open-plan-out" type="button" class="btn small ghost">打开目录</button>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="sec-run">
+        <div class="card-head">
+          <h2 id="sec-run">4. 执行发布与产物</h2>
+          <span id="run-status-pill" class="pill neutral" role="status">未开始</span>
+        </div>
+        <div class="action-bar">
+          <button id="btn-publish" type="button" class="btn primary lg" disabled>开始发布</button>
+          <button id="btn-cancel" type="button" class="btn danger" hidden>取消发布</button>
+          <div class="action-meta">
+            <span id="run-elapsed" class="meta"></span>
+            <span id="diag-stats" class="meta"></span>
+          </div>
+        </div>
+        <div id="run-error-box" class="notice danger" role="alert" hidden></div>
+        <div id="run-progress" class="progress indeterminate" hidden><div class="bar"></div></div>
+
+        <div id="nuget-status-box" class="nuget-status-box" role="status" aria-live="polite" hidden>
+          <div class="nuget-status-head">
+            <strong>正在还原 / 下载 NuGet 依赖包</strong>
+            <span id="nuget-status-meta" class="meta"></span>
+          </div>
+          <div id="nuget-status-detail" class="nuget-status-detail"></div>
+          <div id="nuget-stall-warn" class="notice warn-soft mt-2" hidden></div>
+          <div id="nuget-stall-actions" class="mt-2" hidden>
+            <button id="btn-use-mirror-retry" type="button" class="btn small primary">取消当前任务并改用华为云镜像重试</button>
+          </div>
+        </div>
+
+        <div class="profile-save-bar mt-4">
+          <div class="field grow">
+            <label for="f-profile-name">将当前参数保存为 VS 发布配置（.pubxml）</label>
+            <input id="f-profile-name" type="text" placeholder="输入配置名，如 FolderProfile" spellcheck="false" />
+          </div>
+          <div class="field btn-cell"><button id="btn-save-profile" type="button" class="btn secondary" disabled>保存配置</button></div>
+        </div>
+
+        <div class="log-toolbar mt-4">
+          <div class="segmented" role="group" aria-label="日志过滤">
+            <button type="button" class="seg-btn active" data-logfilter="all">全部</button>
+            <button type="button" class="seg-btn" data-logfilter="warn">仅警告</button>
+            <button type="button" class="seg-btn" data-logfilter="error">仅错误</button>
+          </div>
+          <label class="check-line small-label"><input id="log-autoscroll" type="checkbox" checked /> <span>自动滚动</span></label>
+          <button id="btn-export-log" type="button" class="btn small ghost">导出日志</button>
+        </div>
+        <pre id="run-log" class="log-box" aria-label="发布输出日志" tabindex="0">尚未开始发布。点击「开始发布」后，这里会显示构建与发布日志。</pre>
+
+        <div id="artifacts-box" class="artifacts-box" hidden>
+          <div class="card-head"><h3>发布产物</h3><span id="art-summary" class="meta"></span></div>
+          <ul id="art-exe-list" class="art-list"></ul>
+          <details id="art-top-details" class="art-details"><summary>查看目录内主要文件（前 20 项）</summary><ul id="art-top-list" class="art-list muted"></ul></details>
+          <div class="action-bar wrap mt-3">
+            <button id="btn-zip-run" type="button" class="btn secondary">压缩为 zip</button>
+            <button id="btn-open-art" type="button" class="btn secondary">打开输出目录</button>
+            <span id="zip-inline-result" class="meta" role="status"></span>
+          </div>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="sec-history">
+        <div class="card-head">
+          <h2 id="sec-history">5. 最近发布</h2>
+          <div class="head-right"><span id="history-count-hint" class="meta" style="margin:0">最近 3 条</span><button id="btn-refresh-history" type="button" class="btn small ghost">刷新历史</button><button id="btn-clear-history" type="button" class="btn small ghost danger-text" disabled>清空历史</button></div>
+        </div>
+        <div id="history-grid" class="history-grid"></div>
+        <div id="history-empty" class="empty-state">暂无发布历史。完成一次发布后会记录在这里（服务重启后仍保留）。</div>
+        <div id="history-more-wrap" class="history-more-wrap" hidden><button id="btn-toggle-history" type="button" class="btn small secondary"></button></div>
+      </section>
+    </main>
+  </div>
+  <div id="compact-dock" class="compact-dock" aria-label="快捷发布栏">
+    <div class="dock-info">
+      <span id="dock-proj-name" class="dock-name">未选择项目</span>
+      <span id="dock-status" class="dock-status">请选择项目并确认发布计划</span>
+    </div>
+    <div class="dock-actions">
+      <button id="dock-cancel" type="button" class="btn danger" hidden>取消发布</button>
+      <button id="dock-publish" type="button" class="btn primary" disabled>开始发布</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="false"></div>
+
+<div id="modal-backdrop" class="modal-backdrop" hidden>
+  <div id="modal-dialog" class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-header">
+      <h2 id="modal-title">详情</h2>
+      <button id="modal-close" type="button" class="btn icon ghost" aria-label="关闭弹窗">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div id="modal-body" class="modal-body"></div>
+    <div id="modal-footer" class="modal-footer"></div>
+  </div>
+</div>
+
+<script src="/app.js"></script>
+</body>
+</html>

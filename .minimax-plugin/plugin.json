@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "name": "dotnet-publish",
+  "displayName": ".NET 发布工具",
+  "version": "1.0.0",
+  "description": "免启动 Visual Studio 的 .NET 发布工作台：扫描项目、读写 .pubxml 配置、单文件/自包含/AOT/ClickOnce、实时命令预览、日志产物与独立窗口。",
+  "author": "User",
+  "icon": "icon.png",
+  "category": "Other",
+  "exampleQueries": [
+    "打开 .NET 发布工作台，扫描项目并发布 WpfCalculator 为单文件。",
+    "帮我查看 AntiIdleWpf 的发布配置并打包输出目录。"
+  ],
+  "apps": [],
+  "mcpServers": [],
+  "skills": []
+}
